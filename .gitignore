@@ -4,6 +4,9 @@ node_modules/
 # Build
 dist/
 build/
+!frontend/build/
+frontend/build/*
+!frontend/build/web/
 coverage/
 
 # Env
