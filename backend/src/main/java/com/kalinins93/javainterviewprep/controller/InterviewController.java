@@ -63,30 +63,184 @@ public class InterviewController {
         if (qOpt.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "Question not found"));
         String answerText = body.getOrDefault("answerText", "").trim();
         if (answerText.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "answerText required"));
-        int score = Math.min(5, Math.max(1, answerText.length() > 80 ? 4 : 2));
-        List<String> strengths = List.of("Ответ получен");
-        List<String> gaps = List.of("Добавьте детали и примеры");
+
+        var evaluation = evaluateAnswer(qOpt.get().getPrompt(), qOpt.get().getReferenceAnswer(), answerText, null);
+
+        String feedbackJson;
+        try {
+            feedbackJson = mapper.writeValueAsString(evaluation);
+        } catch (Exception e) {
+            feedbackJson = "{\"score\":" + evaluation.get("score") + "}";
+        }
+
+        var ans = answerRepo.save(SessionAnswer.builder()
+                .sessionId(id).userId(userId).questionId(qOpt.get().getId())
+                .answerText(answerText).score((Integer) evaluation.get("score"))
+                .feedback(feedbackJson).createdAt(Instant.now()).build());
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("answer", Map.of("id", ans.getId(), "score", evaluation.get("score")));
+        resp.put("feedback", evaluation);
+        return ResponseEntity.status(201).body(resp);
+    }
+
+    @PostMapping("/{id}/follow-up")
+    public ResponseEntity<?> followUp(Authentication auth, @PathVariable String id, @RequestBody Map<String, String> body) {
+        var denied = denyAdmin(auth); if (denied != null) return denied;
+        String userId = (String) auth.getPrincipal();
+        var sessionOpt = sessionRepo.findByIdAndUserId(id, userId);
+        if (sessionOpt.isEmpty() || sessionOpt.get().getStatus() != InterviewStatus.IN_PROGRESS) return ResponseEntity.status(404).body(Map.of("error", "Session not found"));
+        var qOpt = questionRepo.findById(body.getOrDefault("questionId", ""));
+        if (qOpt.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "Question not found"));
+        String answerText = body.getOrDefault("answerText", "").trim();
+        String followUpQuestion = body.getOrDefault("followUpQuestion", "").trim();
+        if (answerText.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "answerText required"));
+        if (followUpQuestion.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "followUpQuestion required"));
+
+        var evaluation = evaluateAnswer(qOpt.get().getPrompt(), qOpt.get().getReferenceAnswer(), answerText, followUpQuestion);
+
+        String feedbackJson;
+        try {
+            feedbackJson = mapper.writeValueAsString(evaluation);
+        } catch (Exception e) {
+            feedbackJson = "{\"score\":" + evaluation.get("score") + "}";
+        }
+
+        var ans = answerRepo.save(SessionAnswer.builder()
+                .sessionId(id).userId(userId).questionId(qOpt.get().getId())
+                .answerText("[Follow-up] " + followUpQuestion + "\n\n" + answerText)
+                .score((Integer) evaluation.get("score"))
+                .feedback(feedbackJson).createdAt(Instant.now()).build());
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("answer", Map.of("id", ans.getId(), "score", evaluation.get("score")));
+        resp.put("feedback", evaluation);
+        return ResponseEntity.status(201).body(resp);
+    }
+
+    private Map<String, Object> evaluateAnswer(String questionPrompt, String referenceAnswer, String answerText, String followUpQuestion) {
+        int score = heuristicScore(answerText);
+        List<String> strengths = new ArrayList<>(List.of("Ответ получен"));
+        List<String> gaps = new ArrayList<>(List.of("Добавьте детали и примеры"));
         String idealAnswer = "";
-        String followUp = "Можете привести пример?";
-        String feedbackJson = "{\"score\":" + score + ",\"strengths\":[\"Ответ получен\"],\"gaps\":[\"Добавьте детали и примеры\"],\"problemAreas\":[{\"topic\":\"General\",\"severity\":\"MEDIUM\",\"reason\":\"Ответ можно углубить\"}],\"idealAnswer\":\"\",\"followUp\":\"Можете привести пример?\"}";
+        List<String> followUpQuestions = new ArrayList<>(defaultFollowUps(score, answerText));
+        boolean needsFollowUp = !followUpQuestions.isEmpty();
+        String verdict = verdictForScore(score);
+
         if (llmService.isConfigured()) {
             try {
-                String prompt = "Question: " + qOpt.get().getPrompt() + "\nReference: " + (qOpt.get().getReferenceAnswer() == null ? "" : qOpt.get().getReferenceAnswer()) + "\nCandidate answer: " + answerText + "\nReturn ONLY JSON with keys: score(0-5), strengths[], gaps[], idealAnswer, followUp.";
-                String llm = llmService.chat("You are a senior Java interviewer. Return strict JSON only.", prompt);
+                String context = followUpQuestion == null || followUpQuestion.isBlank()
+                        ? "Main interview question: " + questionPrompt
+                        : "Main interview question: " + questionPrompt + "\nFollow-up question from interviewer: " + followUpQuestion;
+                String prompt = context
+                        + "\nReference answer: " + (referenceAnswer == null ? "" : referenceAnswer)
+                        + "\nCandidate answer: " + answerText
+                        + "\n\nEvaluate the candidate answer as a strict but fair senior Java interviewer. "
+                        + "Return ONLY valid JSON with keys: "
+                        + "score (integer 0-5), verdict (string: weak|partial|good|strong), "
+                        + "strengths (string[]), gaps (string[]), idealAnswer (string), "
+                        + "needsFollowUp (boolean), followUpQuestions (string[], 0-3 items). "
+                        + "Rules: if answer is weak or incomplete, needsFollowUp=true and include 1-3 specific probing follow-up questions. "
+                        + "If answer is strong, needsFollowUp=false or include at most 1 challenging follow-up question. "
+                        + "Follow-up questions must target missing details, edge cases, tradeoffs, or practical experience. "
+                        + "Do not ask generic questions when the answer is already complete.";
+                String llm = llmService.chat(
+                        "You are an interview evaluation agent. Check answers carefully, be specific, and return strict JSON only.",
+                        prompt
+                );
                 if (llm != null) {
                     String clean = llm.replaceAll("```json|```", "").trim();
                     JsonNode n = mapper.readTree(clean);
                     if (n.has("score")) score = Math.max(0, Math.min(5, n.get("score").asInt(score)));
-                    if (n.has("strengths") && n.get("strengths").isArray()) { List<String> s = new ArrayList<>(); n.get("strengths").forEach(x -> s.add(x.asText())); strengths = s; }
-                    if (n.has("gaps") && n.get("gaps").isArray()) { List<String> g = new ArrayList<>(); n.get("gaps").forEach(x -> g.add(x.asText())); gaps = g; }
+                    if (n.has("verdict")) verdict = n.get("verdict").asText(verdictForScore(score));
+                    if (n.has("strengths") && n.get("strengths").isArray()) { strengths = toStringList(n.get("strengths")); }
+                    if (n.has("gaps") && n.get("gaps").isArray()) { gaps = toStringList(n.get("gaps")); }
                     if (n.has("idealAnswer")) idealAnswer = n.get("idealAnswer").asText("");
-                    if (n.has("followUp")) followUp = n.get("followUp").asText(followUp);
-                    feedbackJson = mapper.writeValueAsString(Map.of("score", score, "strengths", strengths, "gaps", gaps, "idealAnswer", idealAnswer, "followUp", followUp, "problemAreas", List.of(Map.of("topic", "General", "severity", "MEDIUM", "reason", gaps.isEmpty() ? "" : gaps.get(0)))));
+                    if (n.has("needsFollowUp")) needsFollowUp = n.get("needsFollowUp").asBoolean(needsFollowUp);
+                    if (n.has("followUpQuestions") && n.get("followUpQuestions").isArray()) {
+                        followUpQuestions = toStringList(n.get("followUpQuestions"));
+                    } else if (n.has("followUp")) {
+                        String single = n.get("followUp").asText("").trim();
+                        followUpQuestions = single.isEmpty() ? new ArrayList<>() : new ArrayList<>(List.of(single));
+                    }
+                    followUpQuestions = normalizeFollowUps(followUpQuestions, needsFollowUp, score);
+                    needsFollowUp = !followUpQuestions.isEmpty();
                 }
             } catch (Exception ignored) {}
+        } else {
+            followUpQuestions = normalizeFollowUps(followUpQuestions, needsFollowUp, score);
+            needsFollowUp = !followUpQuestions.isEmpty();
         }
-        var ans = answerRepo.save(SessionAnswer.builder().sessionId(id).userId(userId).questionId(qOpt.get().getId()).answerText(answerText).score(score).feedback(feedbackJson).createdAt(Instant.now()).build());
-        return ResponseEntity.status(201).body(Map.of("answer", Map.of("id", ans.getId(), "score", score), "feedback", Map.of("score", score, "gaps", gaps, "strengths", strengths, "followUp", followUp)));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("score", score);
+        result.put("verdict", verdict);
+        result.put("strengths", strengths.isEmpty() ? List.of("Ответ получен") : strengths);
+        result.put("gaps", gaps);
+        result.put("idealAnswer", idealAnswer);
+        result.put("needsFollowUp", needsFollowUp);
+        result.put("followUpQuestions", followUpQuestions);
+        result.put("followUp", followUpQuestions.isEmpty() ? "" : followUpQuestions.get(0));
+        result.put("problemAreas", List.of(Map.of(
+                "topic", "General",
+                "severity", score <= 2 ? "HIGH" : "MEDIUM",
+                "reason", gaps.isEmpty() ? "Ответ можно углубить" : gaps.get(0)
+        )));
+        return result;
+    }
+
+    private int heuristicScore(String answerText) {
+        int len = answerText == null ? 0 : answerText.trim().length();
+        if (len > 200) return 4;
+        if (len > 80) return 3;
+        if (len > 20) return 2;
+        return 1;
+    }
+
+    private String verdictForScore(int score) {
+        if (score <= 1) return "weak";
+        if (score <= 2) return "partial";
+        if (score <= 4) return "good";
+        return "strong";
+    }
+
+    private List<String> defaultFollowUps(int score, String answerText) {
+        if (score >= 5) return List.of();
+        if (score >= 4) return List.of("Можете привести практический пример или edge case?");
+        if (score >= 3) return List.of("Какие компромиссы или подводные камни есть в этом подходе?", "Можете привести пример из практики?");
+        return List.of("Объясните ключевую идею своими словами.", "Можете привести конкретный пример?");
+    }
+
+    private List<String> normalizeFollowUps(List<String> questions, boolean needsFollowUp, int score) {
+        LinkedHashSet<String> uniq = new LinkedHashSet<>();
+        if (questions != null) {
+            for (String q : questions) {
+                if (q == null) continue;
+                String trimmed = q.trim();
+                if (!trimmed.isEmpty()) uniq.add(trimmed);
+                if (uniq.size() >= 3) break;
+            }
+        }
+        if (uniq.isEmpty() && needsFollowUp && score < 5) {
+            for (String q : defaultFollowUps(score, "")) {
+                uniq.add(q);
+                if (uniq.size() >= 2) break;
+            }
+        }
+        if (score >= 5 && uniq.size() > 1) {
+            return new ArrayList<>(uniq).subList(0, 1);
+        }
+        return new ArrayList<>(uniq);
+    }
+
+    private List<String> toStringList(JsonNode arr) {
+        List<String> out = new ArrayList<>();
+        if (arr == null || !arr.isArray()) return out;
+        arr.forEach(x -> {
+            String v = x.asText("").trim();
+            if (!v.isEmpty()) out.add(v);
+        });
+        return out;
     }
 
     @PostMapping("/{id}/code")

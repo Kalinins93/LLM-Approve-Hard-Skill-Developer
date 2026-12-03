@@ -36,9 +36,15 @@ jobs:
           path: frontend/build/web
 
   deploy:
-    name: Deploy to Banana Pi
+    name: Deploy to Banana Pi over SSH
     needs: build-frontend
-    runs-on: [self-hosted, linux, arm]
+    runs-on: ubuntu-latest
+    env:
+      SSH_HOST: ${{ secrets.PI_SSH_HOST }}
+      SSH_PORT: ${{ secrets.PI_SSH_PORT || '22' }}
+      SSH_USER: ${{ secrets.PI_SSH_USER }}
+      SSHPASS: ${{ secrets.PI_SSH_PASSWORD }}
+      DEPLOY_PATH: ${{ secrets.PI_DEPLOY_PATH }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,35 +54,32 @@ jobs:
           name: frontend-web
           path: frontend/build/web
 
-      - name: Deploy stack
-        working-directory: ${{ github.workspace }}
-        run: |
-          docker compose pull || true
-          docker compose up -d --build
-          docker image prune -f || true
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass rsync
 
-      - name: Health check backend
+      - name: Configure SSH known hosts
         run: |
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:4000/api/health; then
-              echo "Backend is healthy"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Health check failed"
-          docker compose logs --tail=100
-          exit 1
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts
 
-      - name: Health check frontend
+      - name: Sync release code on Pi
         run: |
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost/; then
-              echo "Frontend is healthy"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Frontend health check failed"
-          docker compose logs --tail=100
-          exit 1
+          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "set -e; cd '$DEPLOY_PATH'; git fetch origin release; git checkout release; git pull --ff-only origin release"
+
+      - name: Upload frontend build to Pi
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH/frontend/build/web'"
+          sshpass -e rsync -az --delete -e "ssh -o StrictHostKeyChecking=yes -p $SSH_PORT" frontend/build/web/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/frontend/build/web/"
+
+      - name: Deploy stack on Pi
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "set -e; cd '$DEPLOY_PATH'; docker compose pull || true; docker compose up -d --build; docker image prune -f || true"
+
+      - name: Health check
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "set -e; cd '$DEPLOY_PATH'; \
+            for i in \$(seq 1 30); do if curl -fsS http://localhost:4000/api/health; then echo Backend healthy; break; fi; sleep 2; done; \
+            curl -fsS http://localhost:4000/api/health; \
+            for i in \$(seq 1 30); do if curl -fsS http://localhost/; then echo Frontend healthy; break; fi; sleep 2; done; \
+            curl -fsS http://localhost/"

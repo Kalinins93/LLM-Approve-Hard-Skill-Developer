@@ -32,7 +32,7 @@ class ApiClient {
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception(_error(resp));
     }
-    final decoded = jsonDecode(resp.body);
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
     if (decoded is List) return decoded;
     throw Exception('Expected list response');
   }
@@ -41,14 +41,14 @@ class ApiClient {
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception(_error(resp));
     }
-    final decoded = jsonDecode(resp.body);
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
     if (decoded is Map<String, dynamic>) return decoded;
     return {'data': decoded};
   }
 
   String _error(http.Response resp) {
     try {
-      final decoded = jsonDecode(resp.body);
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
       if (decoded is Map && decoded['error'] != null) return decoded['error'].toString();
     } catch (_) {}
     return 'HTTP ${resp.statusCode}';
