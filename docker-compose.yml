@@ -1,0 +1,22 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: java-interview-prep-backend
+    restart: unless-stopped
+    environment:
+      PORT: 4000
+      DATABASE_URL: "file:/data/dev.db"
+      JWT_SECRET: "change-me-in-production"
+      JWT_EXPIRES_IN: "7d"
+      CORS_ORIGIN: "*"
+      LLM_API_KEY: ""
+      LLM_BASE_URL: "https://api.openai.com/v1"
+      LLM_MODEL: "gpt-4o-mini"
+    volumes:
+      - backend_data:/data
+    ports:
+      - "4000:4000"
+
+volumes:
+  backend_data:
