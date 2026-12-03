@@ -7,7 +7,7 @@ on:
 
 jobs:
   backend:
-    name: Backend lint/typecheck/test/build
+    name: Backend build/test
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -15,26 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-java@v4
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
+          distribution: temurin
+          java-version: '17'
+          cache: maven
 
-      - name: Install
-        run: npm ci
-
-      - name: Prisma generate
-        run: npm run prisma:generate
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test
-        run: npm test --if-present
-
-      - name: Build
-        run: npm run build
+      - name: Build and test
+        run: mvn -B -DskipTests=false verify
 
   frontend:
     name: Flutter analyze/test/build
@@ -52,6 +40,9 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Ensure web platform
+        run: flutter create . --platforms=web
 
       - name: Analyze
         run: flutter analyze
