@@ -35,17 +35,26 @@ npm run dev
 
 Backend: `http://localhost:4000`
 
-### 2. Frontend (Flutter)
+### 2. Frontend (Flutter / Android)
+
+Требования: Flutter SDK + Android Studio/Android SDK + устройство/эмулятор.
 
 ```bash
 cd frontend
 flutter pub get
-# Если папки платформ отсутствуют (android/ios/web/...):
-flutter create . --platforms=web,android,ios,windows,macos,linux
-flutter run -d chrome --dart-define=API_BASE_URL=http://localhost:4000/api
+# Сгенерировать платформенные папки (если отсутствуют):
+flutter create . --org com.kalinins93 --project-name java_interview_prep --platforms=android,ios,web
+flutter devices
+flutter run -d android --dart-define=API_BASE_URL=http://<IP_ВАШЕГО_ПК>:4000/api
 ```
 
-Для других устройств: `flutter run -d android|ios|windows|macos|linux`.
+> Для телефона `localhost` не указывает на ваш ПК. Используйте LAN IP ПК или опубликованный backend URL.
+
+Сборка APK:
+```bash
+flutter build apk --release --dart-define=API_BASE_URL=https://<ваш-backend>/api
+```
+APK: `frontend/build/app/outputs/flutter-apk/app-release.apk`
 
 ## Тестовые аккаунты (после seed)
 
