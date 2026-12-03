@@ -49,8 +49,8 @@ class AuthState extends ChangeNotifier {
       api.token = token;
       await _storage.write(key: _tokenKey, value: token);
       user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
-    } catch (e) {
-      error = e.toString();
+    } catch (e, st) {
+      error = '$e\n$st';
     } finally {
       loading = false;
       notifyListeners();
@@ -67,8 +67,8 @@ class AuthState extends ChangeNotifier {
       api.token = token;
       await _storage.write(key: _tokenKey, value: token);
       user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
-    } catch (e) {
-      error = e.toString();
+    } catch (e, st) {
+      error = '$e\n$st';
     } finally {
       loading = false;
       notifyListeners();
