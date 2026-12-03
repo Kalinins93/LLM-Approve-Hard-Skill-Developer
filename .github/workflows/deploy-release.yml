@@ -6,80 +6,28 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-frontend:
-    name: Build Flutter web
+  validate-release:
+    name: Validate release build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: actions/setup-java@v4
         with:
-          channel: stable
-          cache: true
+          distribution: temurin
+          java-version: '17'
+          cache: maven
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Build backend
+        working-directory: backend
+        run: mvn -B -DskipTests package
 
-      - name: Ensure web platform
-        run: flutter create . --platforms=web
-
-      - name: Build web
-        run: flutter build web --dart-define=API_BASE_URL=/api
-
-      - name: Upload frontend build
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-web
-          path: frontend/build/web
-
-  deploy:
-    name: Deploy to Banana Pi over SSH
-    needs: build-frontend
+  notify-banana-pi:
+    name: Banana Pi pull-based deploy
     runs-on: ubuntu-latest
-    env:
-      SSH_HOST: ${{ secrets.PI_SSH_HOST }}
-      SSH_PORT: ${{ secrets.PI_SSH_PORT || '22' }}
-      SSH_USER: ${{ secrets.PI_SSH_USER }}
-      SSHPASS: ${{ secrets.PI_SSH_PASSWORD }}
-      DEPLOY_PATH: ${{ secrets.PI_DEPLOY_PATH }}
+    needs: validate-release
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download frontend build
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-web
-          path: frontend/build/web
-
-      - name: Install sshpass
-        run: sudo apt-get update && sudo apt-get install -y sshpass rsync
-
-      - name: Configure SSH known hosts
+      - name: Deploy notice
         run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts
-
-      - name: Sync release code on Pi
-        run: |
-          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "set -e; cd '$DEPLOY_PATH'; git fetch origin release; git checkout release; git pull --ff-only origin release"
-
-      - name: Upload frontend build to Pi
-        run: |
-          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH/frontend/build/web'"
-          sshpass -e rsync -az --delete -e "ssh -o StrictHostKeyChecking=yes -p $SSH_PORT" frontend/build/web/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/frontend/build/web/"
-
-      - name: Deploy stack on Pi
-        run: |
-          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "set -e; cd '$DEPLOY_PATH'; docker compose pull || true; docker compose up -d --build; docker image prune -f || true"
-
-      - name: Health check
-        run: |
-          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "set -e; cd '$DEPLOY_PATH'; \
-            for i in \$(seq 1 30); do if curl -fsS http://localhost:4000/api/health; then echo Backend healthy; break; fi; sleep 2; done; \
-            curl -fsS http://localhost:4000/api/health; \
-            for i in \$(seq 1 30); do if curl -fsS http://localhost/; then echo Frontend healthy; break; fi; sleep 2; done; \
-            curl -fsS http://localhost/"
+          echo "Banana Pi pulls origin/release every 5 minutes via /root/auto-deploy.sh cron."
+          echo "GitHub-hosted runners cannot reach private LAN and Linux ARM32 self-hosted runners are unsupported."
