@@ -31,3 +31,9 @@ Thumbs.db
 # Temp
 .tmp/
 temp/
+
+# Java/Maven
+backend/target/
+backend/data/
+*.class
+

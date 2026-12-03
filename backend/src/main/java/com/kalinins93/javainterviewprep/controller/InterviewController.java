@@ -3,6 +3,9 @@ package com.kalinins93.javainterviewprep.controller;
 import com.kalinins93.javainterviewprep.model.*;
 import com.kalinins93.javainterviewprep.model.enums.*;
 import com.kalinins93.javainterviewprep.repository.*;
+import com.kalinins93.javainterviewprep.service.LlmService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -23,9 +26,11 @@ public class InterviewController {
     private final ReinforcementItemRepository reinforcementRepo;
     private final UserKnowledgeStatRepository statRepo;
     private final TopicRepository topicRepo;
+    private final LlmService llmService;
+    private final ObjectMapper mapper = new ObjectMapper();
 
-    public InterviewController(UserRepository userRepo, InterviewSessionRepository sessionRepo, QuestionTemplateRepository questionRepo, CodingTaskRepository taskRepo, SessionAnswerRepository answerRepo, CodeSubmissionRepository codeRepo, SessionEvaluationRepository evalRepo, ProblemAreaRepository problemRepo, ReinforcementItemRepository reinforcementRepo, UserKnowledgeStatRepository statRepo, TopicRepository topicRepo) {
-        this.userRepo = userRepo; this.sessionRepo = sessionRepo; this.questionRepo = questionRepo; this.taskRepo = taskRepo; this.answerRepo = answerRepo; this.codeRepo = codeRepo; this.evalRepo = evalRepo; this.problemRepo = problemRepo; this.reinforcementRepo = reinforcementRepo; this.statRepo = statRepo; this.topicRepo = topicRepo;
+    public InterviewController(UserRepository userRepo, InterviewSessionRepository sessionRepo, QuestionTemplateRepository questionRepo, CodingTaskRepository taskRepo, SessionAnswerRepository answerRepo, CodeSubmissionRepository codeRepo, SessionEvaluationRepository evalRepo, ProblemAreaRepository problemRepo, ReinforcementItemRepository reinforcementRepo, UserKnowledgeStatRepository statRepo, TopicRepository topicRepo, LlmService llmService) {
+        this.userRepo = userRepo; this.sessionRepo = sessionRepo; this.questionRepo = questionRepo; this.taskRepo = taskRepo; this.answerRepo = answerRepo; this.codeRepo = codeRepo; this.evalRepo = evalRepo; this.problemRepo = problemRepo; this.reinforcementRepo = reinforcementRepo; this.statRepo = statRepo; this.topicRepo = topicRepo; this.llmService = llmService;
     }
 
     private ResponseEntity<?> denyAdmin(Authentication auth) {
@@ -59,9 +64,29 @@ public class InterviewController {
         String answerText = body.getOrDefault("answerText", "").trim();
         if (answerText.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "answerText required"));
         int score = Math.min(5, Math.max(1, answerText.length() > 80 ? 4 : 2));
+        List<String> strengths = List.of("Ответ получен");
+        List<String> gaps = List.of("Добавьте детали и примеры");
+        String idealAnswer = "";
+        String followUp = "Можете привести пример?";
         String feedbackJson = "{\"score\":" + score + ",\"strengths\":[\"Ответ получен\"],\"gaps\":[\"Добавьте детали и примеры\"],\"problemAreas\":[{\"topic\":\"General\",\"severity\":\"MEDIUM\",\"reason\":\"Ответ можно углубить\"}],\"idealAnswer\":\"\",\"followUp\":\"Можете привести пример?\"}";
+        if (llmService.isConfigured()) {
+            try {
+                String prompt = "Question: " + qOpt.get().getPrompt() + "\nReference: " + (qOpt.get().getReferenceAnswer() == null ? "" : qOpt.get().getReferenceAnswer()) + "\nCandidate answer: " + answerText + "\nReturn ONLY JSON with keys: score(0-5), strengths[], gaps[], idealAnswer, followUp.";
+                String llm = llmService.chat("You are a senior Java interviewer. Return strict JSON only.", prompt);
+                if (llm != null) {
+                    String clean = llm.replaceAll("```json|```", "").trim();
+                    JsonNode n = mapper.readTree(clean);
+                    if (n.has("score")) score = Math.max(0, Math.min(5, n.get("score").asInt(score)));
+                    if (n.has("strengths") && n.get("strengths").isArray()) { List<String> s = new ArrayList<>(); n.get("strengths").forEach(x -> s.add(x.asText())); strengths = s; }
+                    if (n.has("gaps") && n.get("gaps").isArray()) { List<String> g = new ArrayList<>(); n.get("gaps").forEach(x -> g.add(x.asText())); gaps = g; }
+                    if (n.has("idealAnswer")) idealAnswer = n.get("idealAnswer").asText("");
+                    if (n.has("followUp")) followUp = n.get("followUp").asText(followUp);
+                    feedbackJson = mapper.writeValueAsString(Map.of("score", score, "strengths", strengths, "gaps", gaps, "idealAnswer", idealAnswer, "followUp", followUp, "problemAreas", List.of(Map.of("topic", "General", "severity", "MEDIUM", "reason", gaps.isEmpty() ? "" : gaps.get(0)))));
+                }
+            } catch (Exception ignored) {}
+        }
         var ans = answerRepo.save(SessionAnswer.builder().sessionId(id).userId(userId).questionId(qOpt.get().getId()).answerText(answerText).score(score).feedback(feedbackJson).createdAt(Instant.now()).build());
-        return ResponseEntity.status(201).body(Map.of("answer", Map.of("id", ans.getId(), "score", score), "feedback", Map.of("score", score, "gaps", List.of("Добавьте детали и примеры"), "strengths", List.of("Ответ получен"), "followUp", "Можете привести пример?")));
+        return ResponseEntity.status(201).body(Map.of("answer", Map.of("id", ans.getId(), "score", score), "feedback", Map.of("score", score, "gaps", gaps, "strengths", strengths, "followUp", followUp)));
     }
 
     @PostMapping("/{id}/code")

@@ -12,9 +12,9 @@ services:
       JWT_SECRET: "change-me-in-production-change-me-in-production"
       JWT_EXPIRATION_MS: 604800000
       CORS_ORIGIN: "*"
-      LLM_API_KEY: ""
-      LLM_BASE_URL: "https://api.openai.com/v1"
-      LLM_MODEL: "gpt-4o-mini"
+      LLM_API_KEY: "local-proxy"
+      LLM_BASE_URL: "http://192.168.1.123:4010/v1"
+      LLM_MODEL: "GigaChat-Max"
     volumes:
       - backend_data:/data
     ports:
