@@ -52,13 +52,17 @@ class _InterviewScreenState extends State<InterviewScreen> {
             setState(() => _isListening = false);
           }
         },
-        onError: (_) {
+        onError: (e) {
           if (!mounted) return;
-          setState(() => _isListening = false);
+          setState(() {
+            _isListening = false;
+            error = 'Ошибка голосового ввода: ';
+          });
         },
       );
-    } catch (_) {
+    } catch (e) {
       _speechReady = false;
+      if (mounted) setState(() => error = 'Голосовой ввод недоступен: $e');
     }
     try {
       await _tts.setLanguage('ru-RU');
@@ -73,18 +77,6 @@ class _InterviewScreenState extends State<InterviewScreen> {
     if (mounted) setState(() {});
   }
 
-  @override
-  void dispose() {
-    _speech.stop();
-    _tts.stop();
-    answerCtrl.dispose();
-    codeCtrl.dispose();
-    for (final c in followUpCtrls.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
   Future<void> _toggleListen(TextEditingController ctrl, String target) async {
     if (_isListening) {
       await _speech.stop();
@@ -92,31 +84,71 @@ class _InterviewScreenState extends State<InterviewScreen> {
       if (_listeningTarget == target) return;
     }
     if (!_speechReady) {
-      _speechReady = await _speech.initialize();
+      try {
+        _speechReady = await _speech.initialize(
+          onStatus: (status) {
+            if (!mounted) return;
+            if (status == 'done' || status == 'notListening') {
+              setState(() => _isListening = false);
+            }
+          },
+          onError: (e) {
+            if (!mounted) return;
+            setState(() {
+              _isListening = false;
+              error = 'Ошибка голосового ввода: ';
+            });
+          },
+        );
+      } catch (e) {
+        _speechReady = false;
+      }
     }
     if (!_speechReady) {
-      if (mounted) setState(() => error = 'Голосовой ввод недоступен на этом устройстве');
+      if (mounted) setState(() => error = 'Микрофон недоступен: проверьте разрешение на запись аудио и поддержку распознавания речи на устройстве.');
       return;
     }
+
+    String? localeId;
+    try {
+      final locales = await _speech.locales();
+      final ru = locales.where((l) => l.localeId.toLowerCase().startsWith('ru'));
+      if (ru.isNotEmpty) {
+        localeId = ru.first.localeId;
+      } else {
+        final sys = await _speech.systemLocale();
+        localeId = sys?.localeId;
+      }
+    } catch (_) {}
+
     setState(() {
       _isListening = true;
       _listeningTarget = target;
       error = null;
     });
-    await _speech.listen(
-      localeId: 'ru_RU',
-      listenMode: ListenMode.dictation,
-      partialResults: true,
-      onResult: (result) {
-        if (!mounted) return;
-        final text = result.recognizedWords.trim();
-        if (text.isEmpty) return;
+    try {
+      await _speech.listen(
+        localeId: localeId,
+        listenMode: ListenMode.dictation,
+        partialResults: true,
+        onResult: (result) {
+          if (!mounted) return;
+          final text = result.recognizedWords.trim();
+          if (text.isEmpty) return;
+          setState(() {
+            ctrl.text = text;
+            ctrl.selection = TextSelection.fromPosition(TextPosition(offset: ctrl.text.length));
+          });
+        },
+      );
+    } catch (e) {
+      if (mounted) {
         setState(() {
-          ctrl.text = text;
-          ctrl.selection = TextSelection.fromPosition(TextPosition(offset: ctrl.text.length));
+          _isListening = false;
+          error = 'Не удалось запустить голосовой ввод: ';
         });
-      },
-    );
+      }
+    }
   }
 
   Future<void> _speak(String text) async {
