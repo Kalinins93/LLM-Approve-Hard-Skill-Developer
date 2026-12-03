@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
 import '../models/user.dart';
 
@@ -7,7 +7,6 @@ class AuthState extends ChangeNotifier {
   static const _tokenKey = 'auth_token';
 
   final ApiClient api;
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
   AppUser? user;
   bool loading = false;
@@ -18,11 +17,14 @@ class AuthState extends ChangeNotifier {
 
   bool get isLoggedIn => user != null;
 
+  Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
+
   Future<void> restoreSession() async {
     restoring = true;
     notifyListeners();
     try {
-      final token = await _storage.read(key: _tokenKey);
+      final prefs = await _prefs;
+      final token = prefs.getString(_tokenKey);
       if (token == null || token.isEmpty) {
         return;
       }
@@ -30,7 +32,8 @@ class AuthState extends ChangeNotifier {
       final res = await api.getJson('/auth/me');
       user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
     } catch (_) {
-      await _storage.delete(key: _tokenKey);
+      final prefs = await _prefs;
+      await prefs.remove(_tokenKey);
       api.token = null;
       user = null;
     } finally {
@@ -47,10 +50,11 @@ class AuthState extends ChangeNotifier {
       final res = await api.postJson('/auth/login', {'email': email, 'password': password});
       final token = res['token'] as String;
       api.token = token;
-      await _storage.write(key: _tokenKey, value: token);
+      final prefs = await _prefs;
+      await prefs.setString(_tokenKey, token);
       user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
-    } catch (e, st) {
-      error = '$e\n$st';
+    } catch (e) {
+      error = e.toString();
     } finally {
       loading = false;
       notifyListeners();
@@ -65,10 +69,11 @@ class AuthState extends ChangeNotifier {
       final res = await api.postJson('/auth/register', {'email': email, 'password': password});
       final token = res['token'] as String;
       api.token = token;
-      await _storage.write(key: _tokenKey, value: token);
+      final prefs = await _prefs;
+      await prefs.setString(_tokenKey, token);
       user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
-    } catch (e, st) {
-      error = '$e\n$st';
+    } catch (e) {
+      error = e.toString();
     } finally {
       loading = false;
       notifyListeners();
@@ -76,7 +81,8 @@ class AuthState extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    await _storage.delete(key: _tokenKey);
+    final prefs = await _prefs;
+    await prefs.remove(_tokenKey);
     api.token = null;
     user = null;
     notifyListeners();
