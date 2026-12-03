@@ -1,7 +1,8 @@
-node_modules
-dist
-.env
-*.db
-*.db-journal
-npm-debug.log
+target
 .git
+.idea
+*.iml
+data
+*.db
+node_modules
+prisma

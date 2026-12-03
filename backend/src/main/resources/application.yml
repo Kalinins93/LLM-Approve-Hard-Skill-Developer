@@ -1,0 +1,31 @@
+server:
+  port: ${PORT:4000}
+
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:h2:file:./data/interviewdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE}
+    driver-class-name: org.h2.Driver
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+  h2:
+    console:
+      enabled: ${H2_CONSOLE_ENABLED:false}
+      path: /h2-console
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-me-in-production-change-me-in-production}
+    expiration-ms: ${JWT_EXPIRATION_MS:604800000}
+  cors:
+    origin: ${CORS_ORIGIN:http://localhost:5173}
+  llm:
+    api-key: ${LLM_API_KEY:}
+    base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
+    model: ${LLM_MODEL:gpt-4o-mini}

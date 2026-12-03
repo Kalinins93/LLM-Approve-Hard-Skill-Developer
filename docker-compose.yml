@@ -6,9 +6,11 @@ services:
     restart: unless-stopped
     environment:
       PORT: 4000
-      DATABASE_URL: "file:/data/dev.db"
-      JWT_SECRET: "change-me-in-production"
-      JWT_EXPIRES_IN: "7d"
+      DATABASE_URL: "jdbc:h2:file:/data/interviewdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE"
+      DB_USER: sa
+      DB_PASSWORD: ""
+      JWT_SECRET: "change-me-in-production-change-me-in-production"
+      JWT_EXPIRATION_MS: 604800000
       CORS_ORIGIN: "*"
       LLM_API_KEY: ""
       LLM_BASE_URL: "https://api.openai.com/v1"
