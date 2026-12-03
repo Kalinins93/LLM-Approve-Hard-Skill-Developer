@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { Role } from '@prisma/client';
+import type { Role } from '../types/roles.js';
 
 export function requireRole(...roles: Role[]) {
   return (req: Request, res: Response, next: NextFunction) => {

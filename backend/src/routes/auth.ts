@@ -28,7 +28,7 @@ router.post('/register', async (req, res) => {
   });
 
   const token = jwt.sign({ sub: user.id, email: user.email, role: user.role }, config.jwtSecret, {
-    expiresIn: config.jwtExpiresIn,
+    expiresIn: config.jwtExpiresIn as jwt.SignOptions['expiresIn'],
   });
   return res.status(201).json({ token, user });
 });
@@ -45,7 +45,7 @@ router.post('/login', async (req, res) => {
   if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
 
   const token = jwt.sign({ sub: user.id, email: user.email, role: user.role }, config.jwtSecret, {
-    expiresIn: config.jwtExpiresIn,
+    expiresIn: config.jwtExpiresIn as jwt.SignOptions['expiresIn'],
   });
   return res.json({ token, user: { id: user.id, email: user.email, role: user.role } });
 });

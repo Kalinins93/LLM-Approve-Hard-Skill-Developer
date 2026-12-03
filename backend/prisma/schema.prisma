@@ -7,50 +7,12 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum Role {
-  USER
-  ADMIN
-}
-
-enum UserStatus {
-  ACTIVE
-  DISABLED
-}
-
-enum InterviewStatus {
-  IN_PROGRESS
-  COMPLETED
-}
-
-enum Difficulty {
-  JUNIOR
-  MIDDLE
-  SENIOR
-}
-
-enum ProblemSeverity {
-  LOW
-  MEDIUM
-  HIGH
-}
-
-enum ReinforcementType {
-  TEST
-  EXPLANATION
-  PRACTICE
-}
-
-enum ReinforcementStatus {
-  PENDING
-  COMPLETED
-}
-
 model User {
   id           String     @id @default(cuid())
   email        String     @unique
   passwordHash String
-  role         Role       @default(USER)
-  status       UserStatus @default(ACTIVE)
+  role         String     @default("USER")
+  status       String     @default("ACTIVE")
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
@@ -81,7 +43,7 @@ model Topic {
 model QuestionTemplate {
   id            String     @id @default(cuid())
   topicId       String
-  difficulty    Difficulty @default(JUNIOR)
+  difficulty    String     @default("JUNIOR")
   prompt        String
   referenceAnswer String?
   rubric        String?
@@ -96,7 +58,7 @@ model QuestionTemplate {
 model CodingTask {
   id          String     @id @default(cuid())
   topicId     String
-  difficulty  Difficulty @default(JUNIOR)
+  difficulty  String     @default("JUNIOR")
   title       String
   description String
   starterCode String
@@ -113,8 +75,8 @@ model CodingTask {
 model InterviewSession {
   id          String          @id @default(cuid())
   userId      String
-  status      InterviewStatus @default(IN_PROGRESS)
-  level       Difficulty      @default(JUNIOR)
+  status      String          @default("IN_PROGRESS")
+  level       String          @default("JUNIOR")
   startedAt   DateTime        @default(now())
   completedAt DateTime?
   overallScore Int?
@@ -127,7 +89,7 @@ model InterviewSession {
   reinforcement ReinforcementItem[]
   improvementProposals ImprovementProposal[]
 
-  @@index([userId, createdAt])
+  @@index([userId, startedAt])
 }
 
 model SessionAnswer {
@@ -187,7 +149,7 @@ model ProblemArea {
   userId    String
   topicId   String?
   question  String
-  severity  ProblemSeverity @default(MEDIUM)
+  severity  String          @default("MEDIUM")
   reason    String
   createdAt DateTime        @default(now())
 
@@ -204,8 +166,8 @@ model ReinforcementItem {
   userId        String
   sessionId     String
   problemAreaId String
-  type          ReinforcementType
-  status        ReinforcementStatus @default(PENDING)
+  type          String
+  status        String              @default("PENDING")
   title         String
   content       String              // explanation or test payload JSON
   createdAt     DateTime            @default(now())
@@ -248,18 +210,11 @@ model AdminAuditLog {
   @@index([adminId, createdAt])
 }
 
-enum ProposalStatus {
-  DRAFT
-  REVIEW_REQUESTED
-  APPROVED
-  REJECTED
-}
-
 model ImprovementProposal {
   id             String         @id @default(cuid())
   userId         String
   sessionId      String?
-  status         ProposalStatus @default(DRAFT)
+  status         String         @default("DRAFT")
   summary        String
   proposedPlan   String         // JSON: tests/explanations/practice/focus topics
   userFeedback   String?

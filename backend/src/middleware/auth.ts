@@ -1,8 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { Role } from '@prisma/client';
 import { config } from '../config.js';
 import { prisma } from '../lib/prisma.js';
+import type { Role } from '../types/roles.js';
 
 export interface JwtPayload {
   sub: string;
@@ -28,7 +28,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
       return res.status(401).json({ error: 'Invalid or inactive user' });
     }
 
-    req.user = { id: user.id, email: user.email, role: user.role };
+    req.user = { id: user.id, email: user.email, role: user.role as Role };
     return next();
   } catch {
     return res.status(401).json({ error: 'Invalid token' });
