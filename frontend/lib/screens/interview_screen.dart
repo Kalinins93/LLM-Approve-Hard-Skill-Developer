@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:provider/provider.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -36,6 +37,9 @@ class _InterviewScreenState extends State<InterviewScreen> {
   bool _voiceAnswerMode = false;
   bool _listenQuestionMode = false;
 
+  bool get _isSecureContext =>
+      !kIsWeb || Uri.base.scheme == 'https' || Uri.base.host == 'localhost' || Uri.base.host == '127.0.0.1';
+
   @override
   void initState() {
     super.initState();
@@ -44,25 +48,28 @@ class _InterviewScreenState extends State<InterviewScreen> {
   }
 
   Future<void> _initVoice() async {
-    try {
-      _speechReady = await _speech.initialize(
-        onStatus: (status) {
-          if (!mounted) return;
-          if (status == 'done' || status == 'notListening') {
-            setState(() => _isListening = false);
-          }
-        },
-        onError: (e) {
-          if (!mounted) return;
-          setState(() {
-            _isListening = false;
-            error = 'Ошибка голосового ввода: ';
-          });
-        },
-      );
-    } catch (e) {
+    if (!_isSecureContext) {
       _speechReady = false;
-      if (mounted) setState(() => error = 'Голосовой ввод недоступен: $e');
+    } else {
+      try {
+        _speechReady = await _speech.initialize(
+          onStatus: (status) {
+            if (!mounted) return;
+            if (status == 'done' || status == 'notListening') {
+              setState(() => _isListening = false);
+            }
+          },
+          onError: (e) {
+            if (!mounted) return;
+            setState(() {
+              _isListening = false;
+              error = 'Ошибка голосового ввода: ${e.errorMsg}';
+            });
+          },
+        );
+      } catch (e) {
+        _speechReady = false;
+      }
     }
     try {
       await _tts.setLanguage('ru-RU');
@@ -83,6 +90,12 @@ class _InterviewScreenState extends State<InterviewScreen> {
       if (mounted) setState(() => _isListening = false);
       if (_listeningTarget == target) return;
     }
+    if (!_isSecureContext) {
+      if (mounted) {
+        setState(() => error = 'Микрофон в браузере доступен только по HTTPS или на localhost. Откройте приложение по HTTPS.');
+      }
+      return;
+    }
     if (!_speechReady) {
       try {
         _speechReady = await _speech.initialize(
@@ -96,7 +109,7 @@ class _InterviewScreenState extends State<InterviewScreen> {
             if (!mounted) return;
             setState(() {
               _isListening = false;
-              error = 'Ошибка голосового ввода: ';
+              error = 'Ошибка голосового ввода: ${e.errorMsg}';
             });
           },
         );
@@ -105,7 +118,7 @@ class _InterviewScreenState extends State<InterviewScreen> {
       }
     }
     if (!_speechReady) {
-      if (mounted) setState(() => error = 'Микрофон недоступен: проверьте разрешение на запись аудио и поддержку распознавания речи на устройстве.');
+      if (mounted) setState(() => error = 'Микрофон недоступен. Разрешите доступ к микрофону в браузере и попробуйте снова.');
       return;
     }
 
