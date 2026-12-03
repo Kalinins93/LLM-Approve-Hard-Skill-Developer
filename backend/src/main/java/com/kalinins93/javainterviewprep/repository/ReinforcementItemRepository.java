@@ -11,4 +11,5 @@ public interface ReinforcementItemRepository extends JpaRepository<Reinforcement
     Optional<ReinforcementItem> findByIdAndUserId(String id, String userId);
     long countByUserIdAndStatus(String userId, ReinforcementStatus status);
     void deleteBySessionIdAndUserId(String sessionId, String userId);
+    List<ReinforcementItem> findByProblemAreaIdAndUserIdOrderByCreatedAtAsc(String problemAreaId, String userId);
 }

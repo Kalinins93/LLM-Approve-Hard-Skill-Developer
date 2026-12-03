@@ -287,8 +287,49 @@ public class InterviewController {
                 var q = questionRepo.findById(a.getQuestionId()).orElse(null);
                 String topicId = q != null ? q.getTopic().getId() : null;
                 var pa = problemRepo.save(ProblemArea.builder().sessionId(id).userId(userId).topicId(topicId).question(q != null ? q.getPrompt() : "Question").severity(ProblemSeverity.MEDIUM).reason("Ответ требует углубления").createdAt(Instant.now()).build());
-                reinforcementRepo.save(ReinforcementItem.builder().userId(userId).sessionId(id).problemAreaId(pa.getId()).type(ReinforcementType.EXPLANATION).status(ReinforcementStatus.PENDING).title("Объяснение темы").content("{\"text\":\"Повторите ключевые концепции и примеры.\"}").createdAt(Instant.now()).build());
-                reinforcementRepo.save(ReinforcementItem.builder().userId(userId).sessionId(id).problemAreaId(pa.getId()).type(ReinforcementType.TEST).status(ReinforcementStatus.PENDING).title("Тест по теме").content("{\"question\":\"Объясните тему своими словами.\"}").createdAt(Instant.now()).build());
+                String topicName = q != null && q.getTopic() != null ? q.getTopic().getName() : "Тема";
+                String questionPrompt = q != null ? q.getPrompt() : "Вопрос";
+                String reference = q != null && q.getReferenceAnswer() != null ? q.getReferenceAnswer() : "Повторите ключевые концепции темы и разберите практические примеры.";
+                String explanationContent;
+                String testContent;
+                try {
+                    explanationContent = mapper.writeValueAsString(Map.of(
+                            "text", reference,
+                            "keyPoints", List.of(
+                                    "Разберите определение и ключевые концепции: " + topicName,
+                                    "Ответьте на вопрос: " + questionPrompt,
+                                    "Приведите практический пример и типичные ошибки"
+                            ),
+                            "example", "Сформулируйте краткий ответ по теме \"" + topicName + "\" и подкрепите его примером из практики."
+                    ));
+                    testContent = mapper.writeValueAsString(Map.of(
+                            "questions", List.of(
+                                    Map.of(
+                                            "question", "Что важно обязательно раскрыть в теме \"" + topicName + "\"?",
+                                            "options", List.of("Только определение", "Определение, ключевые концепции и пример", "Только пример кода", "Только список терминов"),
+                                            "correctIndex", 1,
+                                            "explanation", "Полный ответ должен включать определение, ключевые концепции и практический пример."
+                                    ),
+                                    Map.of(
+                                            "question", "Как лучше ответить на вопрос: " + questionPrompt,
+                                            "options", List.of("Коротко без деталей", "Структурированно: суть, детали, пример", "Только пример", "Избежать ответа"),
+                                            "correctIndex", 1,
+                                            "explanation", "Структурированный ответ показывает понимание темы и умение применять знания."
+                                    ),
+                                    Map.of(
+                                            "question", "Что поможет закрепить тему \"" + topicName + "\"?",
+                                            "options", List.of("Игнорировать ошибки", "Повторить теорию и решить практическую задачу", "Только прочитать определение", "Запомнить ответ наизусть"),
+                                            "correctIndex", 1,
+                                            "explanation", "Закрепление эффективнее, когда сочетаются теория, разбор ошибок и практика."
+                                    )
+                            )
+                    ));
+                } catch (Exception e) {
+                    explanationContent = "{\"text\":\"Повторите ключевые концепции и примеры.\"}";
+                    testContent = "{\"questions\":[{\"question\":\"Объясните тему своими словами.\",\"options\":[\"Вариант 1\",\"Вариант 2\",\"Вариант 3\",\"Вариант 4\"],\"correctIndex\":0,\"explanation\":\"Повторите теорию и попробуйте снова.\"}]}";
+                }
+                reinforcementRepo.save(ReinforcementItem.builder().userId(userId).sessionId(id).problemAreaId(pa.getId()).type(ReinforcementType.EXPLANATION).status(ReinforcementStatus.PENDING).title("Теория: " + topicName).content(explanationContent).createdAt(Instant.now()).build());
+                reinforcementRepo.save(ReinforcementItem.builder().userId(userId).sessionId(id).problemAreaId(pa.getId()).type(ReinforcementType.TEST).status(ReinforcementStatus.PENDING).title("Тест: " + topicName).content(testContent).createdAt(Instant.now()).build());
                 if (topicId != null) {
                     var st = statRepo.findByUserIdAndTopicId(userId, topicId).orElse(UserKnowledgeStat.builder().userId(userId).topicId(topicId).level(0).attempts(0).correct(0).updatedAt(Instant.now()).build());
                     st.setAttempts(st.getAttempts() + 1);

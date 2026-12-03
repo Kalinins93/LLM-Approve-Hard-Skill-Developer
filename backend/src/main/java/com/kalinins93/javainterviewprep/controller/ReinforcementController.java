@@ -32,9 +32,46 @@ public class ReinforcementController {
         var denied = forbiddenIfAdmin(auth); if (denied != null) return denied;
         String userId = (String) auth.getPrincipal();
         var items = repo.findByUserIdOrderByStatusAscCreatedAtDesc(userId).stream().map(i ->
-                Map.of("id", i.getId(), "title", i.getTitle(), "type", i.getType().name(), "status", i.getStatus().name(), "content", i.getContent())
+                Map.of(
+                        "id", i.getId(),
+                        "title", i.getTitle(),
+                        "type", i.getType().name(),
+                        "status", i.getStatus().name(),
+                        "content", i.getContent(),
+                        "problemAreaId", i.getProblemAreaId()
+                )
         ).toList();
         return ResponseEntity.ok(items);
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<?> detail(Authentication auth, @PathVariable String id) {
+        var denied = forbiddenIfAdmin(auth); if (denied != null) return denied;
+        String userId = (String) auth.getPrincipal();
+        var itemOpt = repo.findByIdAndUserId(id, userId);
+        if (itemOpt.isEmpty()) return ResponseEntity.status(404).body(Map.of("error", "Not found"));
+        var item = itemOpt.get();
+        var related = repo.findByProblemAreaIdAndUserIdOrderByCreatedAtAsc(item.getProblemAreaId(), userId).stream().map(i ->
+                Map.of(
+                        "id", i.getId(),
+                        "title", i.getTitle(),
+                        "type", i.getType().name(),
+                        "status", i.getStatus().name(),
+                        "content", i.getContent(),
+                        "problemAreaId", i.getProblemAreaId()
+                )
+        ).toList();
+        return ResponseEntity.ok(Map.of(
+                "item", Map.of(
+                        "id", item.getId(),
+                        "title", item.getTitle(),
+                        "type", item.getType().name(),
+                        "status", item.getStatus().name(),
+                        "content", item.getContent(),
+                        "problemAreaId", item.getProblemAreaId()
+                ),
+                "related", related
+        ));
     }
 
     @PostMapping("/{id}/complete")

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../state/auth_state.dart';
 import 'interview_screen.dart';
+import 'reinforcement_detail_screen.dart';
 
 class UserHomeScreen extends StatefulWidget {
   const UserHomeScreen({super.key});
@@ -84,6 +85,12 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
                     const SizedBox(height: 8),
                     ...reinforcement.map((r) => Card(
                           child: ListTile(
+                            onTap: () async {
+                              await Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => ReinforcementDetailScreen(itemId: r['id'].toString()),
+                              ));
+                              _load();
+                            },
                             title: Text(r['title']?.toString() ?? ''),
                             subtitle: Text('${r['type']} • ${r['status']}'),
                             trailing: r['status'] == 'PENDING'
