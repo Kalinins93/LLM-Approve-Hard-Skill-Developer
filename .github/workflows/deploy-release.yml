@@ -6,20 +6,56 @@ on:
   workflow_dispatch:
 
 jobs:
+  build-frontend:
+    name: Build Flutter web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Ensure web platform
+        run: flutter create . --platforms=web
+
+      - name: Build web
+        run: flutter build web --dart-define=API_BASE_URL=/api
+
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-web
+          path: frontend/build/web
+
   deploy:
     name: Deploy to Banana Pi
+    needs: build-frontend
     runs-on: [self-hosted, linux, arm]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Deploy backend
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-web
+          path: frontend/build/web
+
+      - name: Deploy stack
         working-directory: ${{ github.workspace }}
         run: |
           docker compose pull || true
           docker compose up -d --build
           docker image prune -f || true
 
-      - name: Health check
+      - name: Health check backend
         run: |
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:4000/api/health; then
@@ -29,5 +65,18 @@ jobs:
             sleep 2
           done
           echo "Health check failed"
+          docker compose logs --tail=100
+          exit 1
+
+      - name: Health check frontend
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost/; then
+              echo "Frontend is healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Frontend health check failed"
           docker compose logs --tail=100
           exit 1

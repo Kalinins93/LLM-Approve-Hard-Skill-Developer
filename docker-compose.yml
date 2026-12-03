@@ -20,5 +20,16 @@ services:
     ports:
       - "4000:4000"
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: java-interview-prep-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
 volumes:
   backend_data:

@@ -1,44 +1,82 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../api/api_client.dart';
 import '../models/user.dart';
 
 class AuthState extends ChangeNotifier {
+  static const _tokenKey = 'auth_token';
+
   final ApiClient api;
+  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+
   AppUser? user;
   bool loading = false;
+  bool restoring = true;
   String? error;
 
   AuthState(this.api);
 
   bool get isLoggedIn => user != null;
 
+  Future<void> restoreSession() async {
+    restoring = true;
+    notifyListeners();
+    try {
+      final token = await _storage.read(key: _tokenKey);
+      if (token == null || token.isEmpty) {
+        return;
+      }
+      api.token = token;
+      final res = await api.getJson('/auth/me');
+      user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
+    } catch (_) {
+      await _storage.delete(key: _tokenKey);
+      api.token = null;
+      user = null;
+    } finally {
+      restoring = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> login(String email, String password) async {
-    loading = true; error = null; notifyListeners();
+    loading = true;
+    error = null;
+    notifyListeners();
     try {
       final res = await api.postJson('/auth/login', {'email': email, 'password': password});
-      api.token = res['token'] as String;
+      final token = res['token'] as String;
+      api.token = token;
+      await _storage.write(key: _tokenKey, value: token);
       user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
     } catch (e) {
       error = e.toString();
     } finally {
-      loading = false; notifyListeners();
+      loading = false;
+      notifyListeners();
     }
   }
 
   Future<void> register(String email, String password) async {
-    loading = true; error = null; notifyListeners();
+    loading = true;
+    error = null;
+    notifyListeners();
     try {
       final res = await api.postJson('/auth/register', {'email': email, 'password': password});
-      api.token = res['token'] as String;
+      final token = res['token'] as String;
+      api.token = token;
+      await _storage.write(key: _tokenKey, value: token);
       user = AppUser.fromJson(res['user'] as Map<String, dynamic>);
     } catch (e) {
       error = e.toString();
     } finally {
-      loading = false; notifyListeners();
+      loading = false;
+      notifyListeners();
     }
   }
 
-  void logout() {
+  Future<void> logout() async {
+    await _storage.delete(key: _tokenKey);
     api.token = null;
     user = null;
     notifyListeners();
