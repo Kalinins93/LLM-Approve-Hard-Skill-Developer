@@ -12,6 +12,7 @@ class AuthState extends ChangeNotifier {
   bool loading = false;
   bool restoring = true;
   String? error;
+  String? get token => api.token;
 
   AuthState(this.api);
 
@@ -88,3 +89,4 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 }
+

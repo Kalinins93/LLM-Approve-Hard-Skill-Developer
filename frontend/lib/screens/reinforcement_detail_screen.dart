@@ -1,6 +1,7 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../url_open_stub.dart' if (dart.library.html) '../url_open_web.dart';
 import '../state/auth_state.dart';
 
 class ReinforcementDetailScreen extends StatefulWidget {
@@ -163,6 +164,31 @@ class _ReinforcementDetailScreenState extends State<ReinforcementDetailScreen> w
             ),
           ),
         ],
+        if (content['resources'] is Map) ...[
+          const SizedBox(height: 12),
+          Text('Материалы для изучения', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          ...(((content['resources'] as Map)['videos'] as List?) ?? const []).map((v) {
+            final url = (v as Map)['url']?.toString() ?? '';
+            return Card(child: ListTile(
+              leading: const Icon(Icons.play_circle_outline),
+              title: Text(v['title']?.toString() ?? 'Видео'),
+              subtitle: Text(url, style: const TextStyle(color: Colors.blue, decoration: TextDecoration.underline)),
+              onTap: url.isEmpty ? null : () => openUrl(url),
+              trailing: IconButton(icon: const Icon(Icons.open_in_new), onPressed: url.isEmpty ? null : () => openUrl(url)),
+            ));
+          }),
+          ...(((content['resources'] as Map)['articles'] as List?) ?? const []).map((a) {
+            final url = (a as Map)['url']?.toString() ?? '';
+            return Card(child: ListTile(
+              leading: const Icon(Icons.article_outlined),
+              title: Text(a['title']?.toString() ?? 'Статья'),
+              subtitle: Text(url, style: const TextStyle(color: Colors.blue, decoration: TextDecoration.underline)),
+              onTap: url.isEmpty ? null : () => openUrl(url),
+              trailing: IconButton(icon: const Icon(Icons.open_in_new), onPressed: url.isEmpty ? null : () => openUrl(url)),
+            ));
+          }),
+        ],
         const SizedBox(height: 16),
         if (theory['status'] != 'COMPLETED')
           FilledButton.icon(
@@ -221,8 +247,8 @@ class _ReinforcementDetailScreenState extends State<ReinforcementDetailScreen> w
                   final selectedHere = selected == oi;
                   Color? tileColor;
                   if (isRevealed) {
-                    if (oi == correct) tileColor = Colors.green.withValues(alpha: 0.15);
-                    else if (selectedHere) tileColor = Colors.red.withValues(alpha: 0.12);
+                    if (oi == correct) tileColor = Colors.green.withOpacity(0.15);
+                    else if (selectedHere) tileColor = Colors.red.withOpacity(0.12);
                   }
                   return Container(
                     margin: const EdgeInsets.only(bottom: 6),

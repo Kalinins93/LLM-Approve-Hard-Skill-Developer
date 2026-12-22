@@ -15,6 +15,7 @@ services:
       LLM_API_KEY: "local-proxy"
       LLM_BASE_URL: "http://192.168.1.123:4010/v1"
       LLM_MODEL: "GigaChat-Max"
+      TTS_URL: "http://tts:5002"
     volumes:
       - backend_data:/data
     ports:
@@ -23,16 +24,30 @@ services:
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
     container_name: java-interview-prep-frontend
     restart: unless-stopped
     depends_on:
       - backend
     ports:
       - "80:80"
-      - "443:443"
+
+  tts:
+    build:
+      context: ./tts-service
+    container_name: java-interview-prep-tts
+    restart: unless-stopped
+    environment:
+      SPEAKER_WAV: /app/speaker_grigory.mp3
+      SPEAKER_GRIGORY: /app/speaker_grigory.mp3
+      SPEAKER_ANNA: /app/speaker_anna.mp3
+      TTS_MODEL: tts_models/multilingual/multi-dataset/xtts_v2
     volumes:
-      - ./certs:/etc/nginx/certs:ro
+      - ./tts-service/speaker_grigory.mp3:/app/speaker_grigory.mp3:ro
+      - ./tts-service/speaker_anna.mp3:/app/speaker_anna.mp3:ro
+    ports:
+      - "5002:5002"
 
 volumes:
   backend_data:
+
+

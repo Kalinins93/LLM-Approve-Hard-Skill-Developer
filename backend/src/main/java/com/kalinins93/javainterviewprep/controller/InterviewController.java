@@ -7,9 +7,12 @@ import com.kalinins93.javainterviewprep.service.LlmService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import java.time.Instant;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 @RestController
@@ -42,13 +45,69 @@ public class InterviewController {
     }
 
     @PostMapping("/start")
-    public ResponseEntity<?> start(Authentication auth, @RequestBody(required = false) Map<String, String> body) {
+    public ResponseEntity<?> start(Authentication auth, @RequestBody(required = false) Map<String, Object> body) {
         var denied = denyAdmin(auth); if (denied != null) return denied;
         String userId = (String) auth.getPrincipal();
         Difficulty level = Difficulty.JUNIOR;
-        try { if (body != null && body.get("level") != null) level = Difficulty.valueOf(body.get("level")); } catch (Exception ignored) {}
+        int count = 20;
+        String track = "ALL";
+        try {
+            if (body != null && body.get("level") != null) level = Difficulty.valueOf(String.valueOf(body.get("level")));
+            if (body != null && body.get("count") != null) count = Math.max(5, Math.min(30, Integer.parseInt(String.valueOf(body.get("count")))));
+            if (body != null && body.get("track") != null) track = String.valueOf(body.get("track")).trim().toUpperCase();
+        } catch (Exception ignored) {}
+
         var session = sessionRepo.save(InterviewSession.builder().userId(userId).level(level).status(InterviewStatus.IN_PROGRESS).startedAt(Instant.now()).build());
-        var questions = questionRepo.findTop5ByActiveTrueAndDifficulty(level).stream().map(q -> Map.of("id", q.getId(), "prompt", q.getPrompt(), "topic", Map.of("id", q.getTopic().getId(), "name", q.getTopic().getName()))).toList();
+
+        List<String> allowedTopics = topicsForTrack(track);
+
+        var fresh = questionRepo.findFreshForUser(level, userId, PageRequest.of(0, 200));
+        List<QuestionTemplate> selected = new ArrayList<>();
+        for (var q : fresh) {
+            if (selected.size() >= count) break;
+            if (matchesTrack(q, allowedTopics)) selected.add(q);
+        }
+        if (selected.size() < count) {
+            var anyFresh = questionRepo.findAnyFreshForUser(userId, PageRequest.of(0, 200));
+            for (var q : anyFresh) {
+                if (selected.size() >= count) break;
+                boolean exists = selected.stream().anyMatch(s -> s.getId().equals(q.getId()));
+                if (!exists && matchesTrack(q, allowedTopics)) selected.add(q);
+            }
+        }
+        if (selected.size() < count) {
+            // fallback: ignore track but keep fresh
+            for (var q : fresh) {
+                if (selected.size() >= count) break;
+                boolean exists = selected.stream().anyMatch(s -> s.getId().equals(q.getId()));
+                if (!exists) selected.add(q);
+            }
+        }
+        if (selected.size() < count) {
+            var all = questionRepo.findByDifficulty(level, PageRequest.of(0, 200));
+            for (var q : all) {
+                if (selected.size() >= count) break;
+                boolean exists = selected.stream().anyMatch(s -> s.getId().equals(q.getId()));
+                if (!exists && (allowedTopics.isEmpty() || matchesTrack(q, allowedTopics))) selected.add(q);
+            }
+        }
+        if (selected.size() < count) {
+            var any = questionRepo.findAnyActive(PageRequest.of(0, 200));
+            for (var q : any) {
+                if (selected.size() >= count) break;
+                boolean exists = selected.stream().anyMatch(s -> s.getId().equals(q.getId()));
+                if (!exists) selected.add(q);
+            }
+        }
+
+        var questions = selected.stream().map(q -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", q.getId());
+            m.put("prompt", q.getPrompt());
+            m.put("topic", Map.of("id", q.getTopic().getId(), "name", q.getTopic().getName()));
+            return m;
+        }).toList();
+
         var tasks = taskRepo.findTop1ByActiveTrueAndDifficulty(level).stream().map(t -> Map.of("id", t.getId(), "title", t.getTitle(), "description", t.getDescription(), "starterCode", t.getStarterCode())).toList();
         return ResponseEntity.status(201).body(Map.of("session", Map.of("id", session.getId()), "questions", questions, "codingTasks", tasks));
     }
@@ -189,6 +248,135 @@ public class InterviewController {
         return result;
     }
 
+    private List<String> topicsForTrack(String track) {
+        if (track == null) return List.of();
+        return switch (track.toUpperCase()) {
+            case "JAVA" -> List.of("Core Java", "Collections", "Concurrency", "SQL и базы данных", "Архитектура и API", "Git и процессы");
+            case "ANALYTICS" -> List.of("Аналитика", "SQL и базы данных", "Архитектура и API", "Git и процессы");
+            case "TESTING" -> List.of("Тестирование", "SQL и базы данных", "Архитектура и API", "Git и процессы");
+            case "ANDROID" -> List.of("Android", "Core Java", "Архитектура и API", "Git и процессы");
+            case "FRONTEND" -> List.of("Frontend", "Архитектура и API", "Git и процессы");
+            case "FULLSTACK" -> List.of("Core Java", "Frontend", "SQL и базы данных", "Архитектура и API", "Git и процессы");
+            default -> List.of(); // ALL
+        };
+    }
+
+    private boolean matchesTrack(QuestionTemplate q, List<String> allowedTopics) {
+        if (allowedTopics == null || allowedTopics.isEmpty()) return true;
+        String name = q.getTopic() != null ? q.getTopic().getName() : "";
+        return allowedTopics.contains(name);
+    }
+
+
+    private Map<String, Object> buildReinforcementTest(String topicName, String questionPrompt, String reference, Map<String, Object> resources) {
+        // Try LLM to generate relevant test
+        if (llmService.isConfigured()) {
+            try {
+                String prompt = "Сгенерируй тест для закрепления темы после собеседования. Верни ТОЛЬКО JSON объект: {\"question\":\"...\",\"questions\":[{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"],\"correctIndex\":0,\"explanation\":\"...\"}]} . " +
+                        "Нужно 3 вопроса строго по теме. Вопросы должны проверять понимание сути, практику и типичные ошибки. " +
+                        "Тема: " + topicName + ". Вопрос интервью: " + questionPrompt + ". Эталонный ответ: " + reference;
+                String raw = llmService.chat("Ты генерируешь короткие практические тесты по IT-собеседованиям. Отвечай только валидным JSON.", prompt);
+                String json = raw == null ? "" : raw.trim();
+                int a = json.indexOf('{');
+                int b = json.lastIndexOf('}');
+                if (a >= 0 && b > a) json = json.substring(a, b + 1);
+                JsonNode node = mapper.readTree(json);
+                List<Map<String, Object>> questions = new ArrayList<>();
+                JsonNode arr = node.path("questions");
+                if (arr.isArray()) {
+                    for (JsonNode qn : arr) {
+                        String qq = qn.path("question").asText("").trim();
+                        List<String> opts = new ArrayList<>();
+                        if (qn.path("options").isArray()) for (JsonNode o : qn.path("options")) opts.add(o.asText(""));
+                        int correct = qn.path("correctIndex").asInt(0);
+                        String expl = qn.path("explanation").asText("").trim();
+                        if (!qq.isBlank() && opts.size() >= 2) {
+                            Map<String, Object> m = new LinkedHashMap<>();
+                            m.put("question", qq);
+                            m.put("options", opts);
+                            m.put("correctIndex", Math.max(0, Math.min(correct, opts.size()-1)));
+                            m.put("explanation", expl.isBlank() ? "См. эталонный ответ по теме." : expl);
+                            questions.add(m);
+                        }
+                    }
+                }
+                if (!questions.isEmpty()) {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("question", "Проверьте понимание темы: " + topicName);
+                    out.put("topic", topicName);
+                    out.put("resources", resources);
+                    out.put("questions", questions);
+                    return out;
+                }
+            } catch (Exception ignored) {}
+        }
+        // Fallback: question-specific basic test
+        String shortRef = reference == null ? "" : reference.trim();
+        if (shortRef.length() > 180) shortRef = shortRef.substring(0, 180) + "...";
+        List<Map<String, Object>> questions = new ArrayList<>();
+        questions.add(new LinkedHashMap<>(Map.of(
+                "question", "Какой ответ лучше всего раскрывает тему: " + topicName + "?",
+                "options", List.of(
+                        "Дать определение, объяснить ключевые моменты и привести пример",
+                        "Назвать только термин без пояснений",
+                        "Уйти в другую тему",
+                        "Ответить одним словом"
+                ),
+                "correctIndex", 0,
+                "explanation", "По теме \"" + topicName + "\" важно раскрыть суть, детали и пример."
+        )));
+        questions.add(new LinkedHashMap<>(Map.of(
+                "question", "Что нужно обязательно учесть при ответе на вопрос: " + questionPrompt + "?",
+                "options", List.of(
+                        "Определение/суть, ключевые детали и практический пример",
+                        "Только личное мнение",
+                        "Только название технологии",
+                        "Ничего, вопрос не требует структуры"
+                ),
+                "correctIndex", 0,
+                "explanation", shortRef.isBlank() ? "Ориентируйтесь на эталонный ответ и практический пример." : "Ориентир: " + shortRef
+        )));
+        questions.add(new LinkedHashMap<>(Map.of(
+                "question", "Что будет ошибкой при ответе по теме \"" + topicName + "\"?",
+                "options", List.of(
+                        "Путать понятия и не приводить пример",
+                        "Объяснить суть и дать пример",
+                        "Структурировать ответ",
+                        "Уточнить контекст применения"
+                ),
+                "correctIndex", 0,
+                "explanation", "Типичная ошибка — отсутствие структуры и практического примера."
+        )));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("question", "Проверьте понимание темы: " + topicName);
+        out.put("topic", topicName);
+        out.put("resources", resources);
+        out.put("questions", questions);
+        return out;
+    }
+    private Map<String, Object> buildResources(String topicName, String questionPrompt) {
+        String q = (topicName == null ? "" : topicName).trim();
+        String qp = (questionPrompt == null ? "" : questionPrompt).trim();
+        String query = (q + " " + qp).trim();
+        String enc = URLEncoder.encode(query, StandardCharsets.UTF_8);
+        String topicEnc = URLEncoder.encode(q, StandardCharsets.UTF_8);
+
+        List<Map<String, String>> videos = new ArrayList<>();
+        videos.add(Map.of("title", "YouTube: " + q, "url", "https://www.youtube.com/results?search_query=" + enc));
+        videos.add(Map.of("title", "VK Видео: " + q, "url", "https://vkvideo.ru/?q=" + enc));
+        videos.add(Map.of("title", "Rutube: " + q, "url", "https://rutube.ru/search/?query=" + enc));
+
+        List<Map<String, String>> articles = new ArrayList<>();
+        articles.add(Map.of("title", "Metanit (поиск в Google по сайту): " + q, "url", "https://www.google.com/search?q=site%3Ametanit.com+" + enc));
+        articles.add(Map.of("title", "Habr: " + q, "url", "https://habr.com/ru/search/?q=" + enc + "&target_type=posts&order=relevance"));
+        articles.add(Map.of("title", "Google: " + q, "url", "https://www.google.com/search?q=" + enc));
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("videos", videos);
+        out.put("articles", articles);
+        return out;
+    }
+
     private int heuristicScore(String answerText) {
         int len = answerText == null ? 0 : answerText.trim().length();
         if (len > 200) return 4;
@@ -282,61 +470,58 @@ public class InterviewController {
 
         reinforcementRepo.deleteBySessionIdAndUserId(id, userId);
         problemRepo.deleteBySessionIdAndUserId(id, userId);
-        for (var a : answers) {
+                for (var a : answers) {
+            var q = questionRepo.findById(a.getQuestionId()).orElse(null);
+            String topicId = q != null ? q.getTopic().getId() : null;
+            String topicName = q != null && q.getTopic() != null ? q.getTopic().getName() : "Тема";
+            String questionPrompt = q != null ? q.getPrompt() : "Вопрос";
+            String reference = q != null && q.getReferenceAnswer() != null ? q.getReferenceAnswer() : "Повторите ключевые концепции темы и разберите практический пример.";
+
+            // Update knowledge stats for every scored answer
+            if (topicId != null && a.getScore() != null) {
+                var st = statRepo.findByUserIdAndTopicId(userId, topicId)
+                        .orElse(UserKnowledgeStat.builder().userId(userId).topicId(topicId).level(0).attempts(0).correct(0).updatedAt(Instant.now()).build());
+                st.setAttempts(st.getAttempts() + 1);
+                if (a.getScore() >= 4) st.setCorrect(st.getCorrect() + 1);
+                // Simple rolling level: blend previous level with current answer score*20
+                int answerLevel = Math.max(0, Math.min(100, a.getScore() * 20));
+                int blended = (int) Math.round((st.getLevel() * 0.7) + (answerLevel * 0.3));
+                st.setLevel(Math.max(0, Math.min(100, blended)));
+                st.setUpdatedAt(Instant.now());
+                statRepo.save(st);
+            }
+
+            // Create reinforcement only for weak answers
             if (a.getScore() != null && a.getScore() <= 3) {
-                var q = questionRepo.findById(a.getQuestionId()).orElse(null);
-                String topicId = q != null ? q.getTopic().getId() : null;
-                var pa = problemRepo.save(ProblemArea.builder().sessionId(id).userId(userId).topicId(topicId).question(q != null ? q.getPrompt() : "Question").severity(ProblemSeverity.MEDIUM).reason("Ответ требует углубления").createdAt(Instant.now()).build());
-                String topicName = q != null && q.getTopic() != null ? q.getTopic().getName() : "Тема";
-                String questionPrompt = q != null ? q.getPrompt() : "Вопрос";
-                String reference = q != null && q.getReferenceAnswer() != null ? q.getReferenceAnswer() : "Повторите ключевые концепции темы и разберите практические примеры.";
+                var pa = problemRepo.save(ProblemArea.builder()
+                        .sessionId(id).userId(userId).topicId(topicId)
+                        .question(questionPrompt)
+                        .severity(ProblemSeverity.MEDIUM)
+                        .reason("Ответ требует углубления")
+                        .createdAt(Instant.now()).build());
                 String explanationContent;
                 String testContent;
                 try {
+                    Map<String, Object> resources = buildResources(topicName, questionPrompt);
                     explanationContent = mapper.writeValueAsString(Map.of(
                             "text", reference,
+                            "topic", topicName,
+                            "question", questionPrompt,
                             "keyPoints", List.of(
                                     "Разберите определение и ключевые концепции: " + topicName,
                                     "Ответьте на вопрос: " + questionPrompt,
                                     "Приведите практический пример и типичные ошибки"
                             ),
-                            "example", "Сформулируйте краткий ответ по теме \"" + topicName + "\" и подкрепите его примером из практики."
+                            "example", "Сформулируйте краткий ответ по теме \"" + topicName + "\" и подкрепите его примером из практики.",
+                            "resources", resources
                     ));
-                    testContent = mapper.writeValueAsString(Map.of(
-                            "questions", List.of(
-                                    Map.of(
-                                            "question", "Что важно обязательно раскрыть в теме \"" + topicName + "\"?",
-                                            "options", List.of("Только определение", "Определение, ключевые концепции и пример", "Только пример кода", "Только список терминов"),
-                                            "correctIndex", 1,
-                                            "explanation", "Полный ответ должен включать определение, ключевые концепции и практический пример."
-                                    ),
-                                    Map.of(
-                                            "question", "Как лучше ответить на вопрос: " + questionPrompt,
-                                            "options", List.of("Коротко без деталей", "Структурированно: суть, детали, пример", "Только пример", "Избежать ответа"),
-                                            "correctIndex", 1,
-                                            "explanation", "Структурированный ответ показывает понимание темы и умение применять знания."
-                                    ),
-                                    Map.of(
-                                            "question", "Что поможет закрепить тему \"" + topicName + "\"?",
-                                            "options", List.of("Игнорировать ошибки", "Повторить теорию и решить практическую задачу", "Только прочитать определение", "Запомнить ответ наизусть"),
-                                            "correctIndex", 1,
-                                            "explanation", "Закрепление эффективнее, когда сочетаются теория, разбор ошибок и практика."
-                                    )
-                            )
-                    ));
+                    testContent = mapper.writeValueAsString(buildReinforcementTest(topicName, questionPrompt, reference, resources));
                 } catch (Exception e) {
                     explanationContent = "{\"text\":\"Повторите ключевые концепции и примеры.\"}";
                     testContent = "{\"questions\":[{\"question\":\"Объясните тему своими словами.\",\"options\":[\"Вариант 1\",\"Вариант 2\",\"Вариант 3\",\"Вариант 4\"],\"correctIndex\":0,\"explanation\":\"Повторите теорию и попробуйте снова.\"}]}";
                 }
-                reinforcementRepo.save(ReinforcementItem.builder().userId(userId).sessionId(id).problemAreaId(pa.getId()).type(ReinforcementType.EXPLANATION).status(ReinforcementStatus.PENDING).title("Теория: " + topicName).content(explanationContent).createdAt(Instant.now()).build());
+                reinforcementRepo.save(ReinforcementItem.builder().userId(userId).sessionId(id).problemAreaId(pa.getId()).type(ReinforcementType.EXPLANATION).status(ReinforcementStatus.PENDING).title("Объяснение: " + topicName).content(explanationContent).createdAt(Instant.now()).build());
                 reinforcementRepo.save(ReinforcementItem.builder().userId(userId).sessionId(id).problemAreaId(pa.getId()).type(ReinforcementType.TEST).status(ReinforcementStatus.PENDING).title("Тест: " + topicName).content(testContent).createdAt(Instant.now()).build());
-                if (topicId != null) {
-                    var st = statRepo.findByUserIdAndTopicId(userId, topicId).orElse(UserKnowledgeStat.builder().userId(userId).topicId(topicId).level(0).attempts(0).correct(0).updatedAt(Instant.now()).build());
-                    st.setAttempts(st.getAttempts() + 1);
-                    if (a.getScore() >= 4) st.setCorrect(st.getCorrect() + 1);
-                    st.setLevel(Math.max(0, Math.min(100, a.getScore() * 20)));
-                    statRepo.save(st);
-                }
             }
         }
         return ResponseEntity.ok(Map.of("sessionId", id, "overallScore", overall));

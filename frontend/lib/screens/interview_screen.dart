@@ -1,9 +1,232 @@
-﻿import 'package:flutter/foundation.dart';
+import 'dart:convert';
+import 'dart:math';
+import '../tts_player_stub.dart' if (dart.library.html) '../tts_player_web.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+import '../config.dart';
 import '../state/auth_state.dart';
+
+class RobotAvatar extends StatefulWidget {
+  final bool speaking;
+  final bool thinking;
+  final double size;
+  final String name;
+  final bool female;
+  const RobotAvatar({super.key, this.speaking = false, this.thinking = false, this.size = 140, this.name = 'Илья', this.female = false});
+
+  @override
+  State<RobotAvatar> createState() => _RobotAvatarState();
+}
+
+class _RobotAvatarState extends State<RobotAvatar> with TickerProviderStateMixin {
+  late final AnimationController _blinkCtrl;
+  late final AnimationController _talkCtrl;
+  late final AnimationController _floatCtrl;
+  late final AnimationController _nodCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _blinkCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 160));
+    _talkCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 180));
+    _floatCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))..repeat(reverse: true);
+    _nodCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))..repeat(reverse: true);
+    _scheduleBlink();
+    if (widget.speaking || widget.thinking) _talkCtrl.repeat(reverse: true);
+  }
+
+  void _scheduleBlink() async {
+    while (mounted) {
+      await Future.delayed(const Duration(milliseconds: 2400));
+      if (!mounted) return;
+      try {
+        await _blinkCtrl.forward();
+        await _blinkCtrl.reverse();
+      } catch (_) {}
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant RobotAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final active = widget.speaking || widget.thinking;
+    final wasActive = oldWidget.speaking || oldWidget.thinking;
+    if (active && !wasActive) {
+      _talkCtrl.repeat(reverse: true);
+    } else if (!active && wasActive) {
+      _talkCtrl.stop();
+      _talkCtrl.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _blinkCtrl.dispose();
+    _talkCtrl.dispose();
+    _floatCtrl.dispose();
+    _nodCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+    @override
+  Widget build(BuildContext context) {
+    final s = widget.size;
+    return AnimatedBuilder(
+      animation: Listenable.merge([_blinkCtrl, _talkCtrl, _floatCtrl, _nodCtrl]),
+      builder: (context, _) {
+        final blink = 1 - (_blinkCtrl.value * 0.92);
+        final talk = widget.speaking ? (0.2 + _talkCtrl.value * 0.8) : (widget.thinking ? 0.15 : 0.05);
+        final floatY = (_floatCtrl.value - 0.5) * 5;
+        final nod = (_nodCtrl.value - 0.5) * 0.03;
+        return Transform.translate(
+          offset: Offset(0, floatY),
+          child: Transform.rotate(
+            angle: nod,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: s,
+                  height: s,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.18), blurRadius: 18, offset: const Offset(0, 8))],
+                  ),
+                  child: ClipOval(
+                    child: widget.female
+                        ? CustomPaint(
+                            size: Size(s, s),
+                            painter: _RobotFacePainter(speaking: widget.speaking, thinking: widget.thinking, t: talk * 10, female: true),
+                          )
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.asset('assets/avatars/ilya.webp', fit: BoxFit.cover),
+                              if (widget.speaking || widget.thinking)
+                                Container(color: Colors.black.withOpacity(widget.speaking ? 0.03 : 0.06)),
+                            ],
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 8)]),
+                  child: Text(widget.speaking ? 'Говорю...' : (widget.thinking ? 'Думаю...' : '${widget.name} · AI-интервьюер'), style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _RobotFacePainter extends CustomPainter {
+  final bool speaking;
+  final bool thinking;
+  final double t;
+  final bool female;
+  _RobotFacePainter({required this.speaking, required this.thinking, required this.t, this.female = false});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2 + 8);
+
+    canvas.drawOval(
+      Rect.fromCenter(center: c.translate(0, 112), width: 190, height: 30),
+      Paint()..color = const Color(0x22000000)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    );
+
+    // neck
+    final neckRect = RRect.fromRectAndRadius(Rect.fromCenter(center: c.translate(0, 98), width: 74, height: 60), const Radius.circular(20));
+    canvas.drawRRect(neckRect, Paint()..shader = const LinearGradient(colors: [Color(0xFFE6C7B0), Color(0xFFD2A88C)], begin: Alignment.topCenter, end: Alignment.bottomCenter).createShader(neckRect.outerRect));
+
+    // head
+    final headRect = RRect.fromRectAndRadius(Rect.fromCenter(center: c, width: 188, height: 224), const Radius.circular(78));
+    canvas.drawRRect(headRect, Paint()..shader = const RadialGradient(center: Alignment(-0.25, -0.35), radius: 1.2, colors: [Color(0xFFFBEFE7), Color(0xFFF0D6C2), Color(0xFFD9B093)]).createShader(headRect.outerRect));
+
+    // jaw shadow
+    final jawShadow = Path()..moveTo(c.dx - 82, c.dy + 30)..quadraticBezierTo(c.dx, c.dy + 118, c.dx + 82, c.dy + 30)..quadraticBezierTo(c.dx, c.dy + 96, c.dx - 82, c.dy + 30)..close();
+    canvas.drawPath(jawShadow, Paint()..color = const Color(0x12000000));
+
+    // hair
+    final hairPath = Path()
+      ..moveTo(c.dx - 100, c.dy + (female ? 52 : -6))
+      ..quadraticBezierTo(c.dx - 96, c.dy - 118, c.dx, c.dy - 128)
+      ..quadraticBezierTo(c.dx + 96, c.dy - 118, c.dx + 100, c.dy + (female ? 52 : -6))
+      ..quadraticBezierTo(c.dx + 78, c.dy - 46, c.dx + (female ? 28 : 38), c.dy - 52)
+      ..quadraticBezierTo(c.dx, c.dy - 64, c.dx - (female ? 28 : 38), c.dy - 52)
+      ..quadraticBezierTo(c.dx - 78, c.dy - 46, c.dx - 100, c.dy + (female ? 52 : -6))
+      ..close();
+    canvas.drawPath(hairPath, Paint()..shader = LinearGradient(colors: female ? const [Color(0xFF6B442F), Color(0xFF3D261C)] : const [Color(0xFF4F3C33), Color(0xFF2E221D)], begin: Alignment.topLeft, end: Alignment.bottomRight).createShader(Rect.fromCenter(center: c.translate(0, -40), width: 220, height: 200)));
+
+    // ears
+    for (final dx in [-96.0, 96.0]) {
+      canvas.drawOval(Rect.fromCenter(center: Offset(c.dx + dx, c.dy + 4), width: 20, height: 30), Paint()..color = const Color(0xFFE7CBBB));
+    }
+
+    // eyebrows
+    final browPaint = Paint()..style = PaintingStyle.stroke..strokeWidth = female ? 3.0 : 3.8..strokeCap = StrokeCap.round..color = female ? const Color(0xFF6A4A3A) : const Color(0xFF4A372F);
+    for (final dx in [-38.0, 38.0]) {
+      final p = Path()..moveTo(c.dx + dx - 20, c.dy - 28)..quadraticBezierTo(c.dx + dx, c.dy - 36, c.dx + dx + 20, c.dy - 28);
+      canvas.drawPath(p, browPaint);
+    }
+
+    // eyes
+    final eyeY = c.dy - 6;
+    final blinkH = thinking ? (sin(t * 2) > 0.95 ? 1.5 : 8.0) : 8.0;
+    for (final dx in [-36.0, 36.0]) {
+      final eyeCenter = Offset(c.dx + dx, eyeY);
+      // eye white
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: eyeCenter, width: 28, height: blinkH + 6), const Radius.circular(14)), Paint()..color = const Color(0xFFFDFDFD));
+      if (blinkH > 3) {
+        canvas.drawCircle(eyeCenter.translate(0, 1), 5.5, Paint()..color = female ? const Color(0xFF6B4F43) : const Color(0xFF4A5D4F));
+        canvas.drawCircle(eyeCenter.translate(0, 1), 3.0, Paint()..color = const Color(0xFF1F1F1F));
+        canvas.drawCircle(eyeCenter.translate(1.8, -0.8), 1.4, Paint()..color = Colors.white);
+      } else {
+        canvas.drawLine(eyeCenter.translate(-10, 0), eyeCenter.translate(10, 0), Paint()..color = const Color(0xFF6A544A)..strokeWidth = 2);
+      }
+      // upper lid
+      final lid = Path()..moveTo(eyeCenter.dx - 16, eyeCenter.dy)..quadraticBezierTo(eyeCenter.dx, eyeCenter.dy - 10, eyeCenter.dx + 16, eyeCenter.dy);
+      canvas.drawPath(lid, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.6..color = const Color(0xFF8B6A5A));
+    }
+
+    // nose
+    final nose = Path()
+      ..moveTo(c.dx - 2, c.dy - 24)
+      ..quadraticBezierTo(c.dx + 2, c.dy + 8, c.dx + 8, c.dy + 20)
+      ..quadraticBezierTo(c.dx, c.dy + 24, c.dx - 8, c.dy + 20);
+    canvas.drawPath(nose, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.2..color = const Color(0xFFB88F79)..strokeCap = StrokeCap.round);
+
+    // lips / mouth
+    final mouthY = c.dy + 58;
+    if (speaking) {
+      final double open = 5 + (sin(t * 10) + 1) * 6;
+      final mouthRect = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(c.dx, mouthY), width: 46, height: open), const Radius.circular(14));
+      canvas.drawRRect(mouthRect, Paint()..color = const Color(0xFF6D3F3A));
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(c.dx, mouthY + open * 0.15), width: 26, height: (open * 0.35).clamp(2, 8)), const Radius.circular(10)), Paint()..color = const Color(0xFFD46A6A));
+    } else {
+      final upper = Path()..moveTo(c.dx - 24, mouthY)..quadraticBezierTo(c.dx, mouthY - 4, c.dx + 24, mouthY);
+      final lower = Path()..moveTo(c.dx - 24, mouthY)..quadraticBezierTo(c.dx, mouthY + (female ? 9 : 7), c.dx + 24, mouthY);
+      canvas.drawPath(upper, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.2..color = const Color(0xFF9A5E57));
+      canvas.drawPath(lower, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.2..color = const Color(0xFF9A5E57));
+    }
+
+    // subtle highlight
+    canvas.drawOval(Rect.fromCenter(center: c.translate(-44, -56), width: 28, height: 52), Paint()..color = Colors.white.withOpacity(0.10));
+  }
+
+  @override
+  bool shouldRepaint(covariant _RobotFacePainter oldDelegate) =>
+      oldDelegate.speaking != speaking || oldDelegate.thinking != thinking || oldDelegate.t != t || oldDelegate.female != female;
+}
 
 class InterviewScreen extends StatefulWidget {
   const InterviewScreen({super.key});
@@ -12,7 +235,11 @@ class InterviewScreen extends StatefulWidget {
 }
 
 class _InterviewScreenState extends State<InterviewScreen> {
-  bool loading = true;
+  String selectedInterviewer = 'grigory'; // grigory | anna
+  bool setupDone = false;
+  String selectedTrack = 'JAVA';
+  String selectedLevel = 'JUNIOR';
+  bool loading = false;
   bool submittingAnswer = false;
   String? error;
   String? sessionId;
@@ -32,6 +259,7 @@ class _InterviewScreenState extends State<InterviewScreen> {
   bool _speechReady = false;
   bool _isListening = false;
   String _listeningTarget = ''; // 'answer' or 'followup_<i>'
+  final TtsPlayer _audioPlayer = TtsPlayer();
   final FlutterTts _tts = FlutterTts();
   bool _ttsSpeaking = false;
   bool _voiceAnswerMode = false;
@@ -44,7 +272,6 @@ class _InterviewScreenState extends State<InterviewScreen> {
   void initState() {
     super.initState();
     _initVoice();
-    _start();
   }
 
   Future<void> _initVoice() async {
@@ -164,24 +391,37 @@ class _InterviewScreenState extends State<InterviewScreen> {
     }
   }
 
-  Future<void> _speak(String text) async {
+    Future<void> _speak(String text) async {
     final t = text.trim();
     if (t.isEmpty) return;
     if (_ttsSpeaking) {
+      await _audioPlayer.stop();
       await _tts.stop();
       if (mounted) setState(() => _ttsSpeaking = false);
       return;
     }
     setState(() => _ttsSpeaking = true);
     try {
-      await _tts.setLanguage('ru-RU');
-      final res = await _tts.speak(t);
-      if (res == 0 && mounted) {
-        setState(() {
-          _ttsSpeaking = false;
-          error = 'Озвучка недоступна в этом браузере';
-        });
+      final token = context.read<AuthState>().token;
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}/tts');
+      final resp = await http.post(
+        uri,
+        headers: {
+          'Content-Type': 'application/json',
+          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'text': t, 'language': 'ru', 'speaker': selectedInterviewer}),
+      ).timeout(const Duration(seconds: 180));
+      if (resp.statusCode >= 200 && resp.statusCode < 300 && resp.bodyBytes.isNotEmpty) {
+        _audioPlayer.onComplete(() { if (mounted) setState(() => _ttsSpeaking = false); });
+        await _audioPlayer.playBytes(resp.bodyBytes);
+        return;
       }
+    } catch (_) {}
+    try {
+      await _tts.setLanguage('ru-RU');
+      _tts.setCompletionHandler(() { if (mounted) setState(() => _ttsSpeaking = false); });
+      await _tts.speak(t);
     } catch (e) {
       if (mounted) setState(() { _ttsSpeaking = false; error = 'Ошибка озвучки: $e'; });
     }
@@ -195,6 +435,8 @@ class _InterviewScreenState extends State<InterviewScreen> {
     answeredFollowUps.clear();
     followUpQuestions = [];
   }
+
+  String get _interviewerName => selectedInterviewer == 'anna' ? 'Анна' : 'Илья';
 
   Future<void> _start() async {
     setState(() {
@@ -469,8 +711,61 @@ class _InterviewScreenState extends State<InterviewScreen> {
     );
   }
 
+  Widget _buildSetup() {
+    return Scaffold(
+      appBar: AppBar(title: const Text('AI интервью')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          DropdownButtonFormField<String>(
+            value: selectedInterviewer,
+            decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'AI интервьюер'),
+            items: const [
+              DropdownMenuItem(value: 'grigory', child: Text('Илья (мужской голос)')),
+              DropdownMenuItem(value: 'anna', child: Text('Анна (женский голос)')),
+            ],
+            onChanged: (v) => setState(() => selectedInterviewer = v ?? 'grigory'),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: selectedTrack,
+            decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Направление'),
+            items: const [
+              DropdownMenuItem(value: 'JAVA', child: Text('Java разработчик')),
+              DropdownMenuItem(value: 'ANALYTICS', child: Text('Системный аналитик')),
+              DropdownMenuItem(value: 'QA', child: Text('Тестирование / QA')),
+              DropdownMenuItem(value: 'ANDROID', child: Text('Android разработчик')),
+              DropdownMenuItem(value: 'FRONTEND', child: Text('Frontend разработчик')),
+              DropdownMenuItem(value: 'FULLSTACK', child: Text('Fullstack')),
+              DropdownMenuItem(value: 'ALL', child: Text('Все направления')),
+            ],
+            onChanged: (v) => setState(() => selectedTrack = v ?? 'JAVA'),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: selectedLevel,
+            decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Уровень'),
+            items: const [
+              DropdownMenuItem(value: 'JUNIOR', child: Text('Junior')),
+              DropdownMenuItem(value: 'MIDDLE', child: Text('Middle')),
+              DropdownMenuItem(value: 'SENIOR', child: Text('Senior')),
+            ],
+            onChanged: (v) => setState(() => selectedLevel = v ?? 'JUNIOR'),
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed: loading ? null : () async { setState(() => setupDone = true); await _start(); },
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('Начать интервью'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!setupDone) return _buildSetup();
     if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     final q = questions.isNotEmpty && qIndex < questions.length ? questions[qIndex] : null;
     final task = codingTasks.isNotEmpty ? codingTasks.first : null;
@@ -482,6 +777,21 @@ class _InterviewScreenState extends State<InterviewScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Row(
+            children: [
+              const Text('Интервьюер: ', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(width: 8),
+              DropdownButton<String>(
+                value: selectedInterviewer,
+                items: const [
+                  DropdownMenuItem(value: 'grigory', child: Text('Илья')),
+                  DropdownMenuItem(value: 'anna', child: Text('Анна')),
+                ],
+                onChanged: (v) => setState(() => selectedInterviewer = v ?? 'grigory'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),

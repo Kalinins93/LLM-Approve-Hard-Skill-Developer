@@ -40,3 +40,6 @@ backend/target/
 backend/data/
 *.class
 
+
+__pycache__/
+*.pyc
